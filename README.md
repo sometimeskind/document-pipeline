@@ -509,4 +509,4 @@ Dependabot (`.github/dependabot.yml`) handles weekly bumps for:
 
 - Python deps in `requirements.txt` and `requirements-dev.txt`
 - The `FROM python:3.13-slim` base image
-- GitHub Actions versions
+- GitHub Actions versions, grouped into a single PR per weekly run
