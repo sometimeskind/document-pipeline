@@ -57,6 +57,16 @@ def test_fetch_unprocessed_returns_parsed_messages():
     assert msg["Subject"] == "Hello"
 
 
+def test_fetch_unprocessed_peeks_so_messages_stay_unread():
+    """A fetch that sets \\Seen marks new mail read before anyone sees it (#112)."""
+    conn = _make_conn(uids=[b"7", b"8"], messages={b"7": _raw_message(), b"8": _raw_message()})
+
+    imap_client.fetch_unprocessed(conn)
+
+    fetches = [c.args for c in conn.uid.call_args_list if c.args[0] == "FETCH"]
+    assert fetches == [("FETCH", b"7", "(BODY.PEEK[])"), ("FETCH", b"8", "(BODY.PEEK[])")]
+
+
 def test_mark_processed_stores_processed_keyword():
     conn = MagicMock()
     imap_client.mark_processed(conn, b"7")
