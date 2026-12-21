@@ -1,4 +1,4 @@
-"""IMAP client for fetching and flagging mail from maddy."""
+"""IMAP client for fetching and flagging mail from Stalwart."""
 
 from __future__ import annotations
 
@@ -33,7 +33,10 @@ def fetch_unprocessed(conn: imaplib.IMAP4_SSL) -> list[tuple[bytes, Message]]:
     uid_list = data[0].split() if data[0] else []
     messages = []
     for uid in uid_list:
-        _, msg_data = conn.uid("FETCH", uid, "(RFC822)")
+        # BODY.PEEK[], never RFC822 or BODY[]: those set \Seen implicitly
+        # (RFC 3501 6.4.5), and the two-way sync copies the flag to Proton, so
+        # every new message showed as read and raised no notification (#112).
+        _, msg_data = conn.uid("FETCH", uid, "(BODY.PEEK[])")
         raw = msg_data[0][1]
         messages.append((uid, email.message_from_bytes(raw)))
     return messages
