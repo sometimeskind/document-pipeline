@@ -501,8 +501,6 @@ docker run --rm document-pipeline:dev
 
 `.github/workflows/ci.yml` runs tests, builds the image, runs health checks against the built image, and on push to `main` pushes `ghcr.io/<owner>/document-pipeline:{latest,<sha>}`.
 
-`Dockerfile.watcher` builds the inotify sidecar that fires `POST /trigger-scan`, published as `ghcr.io/<owner>/document-pipeline-watcher:{latest,<sha>}`. It carries only `inotify-tools` and `curl` — the watch loop is mounted from a ConfigMap in the cluster repo so tuning it needs no image rebuild.
-
 ## Bumping dependencies
 
 Dependabot (`.github/dependabot.yml`) handles weekly bumps for:
