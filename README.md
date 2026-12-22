@@ -499,7 +499,7 @@ docker run --rm document-pipeline:dev
 
 ## CI
 
-`.github/workflows/ci.yml` runs tests, builds the image, runs health checks against the built image, and on push to `main` pushes `ghcr.io/<owner>/document-pipeline:{latest,<sha>}`.
+`.github/workflows/ci.yml` runs tests, builds the image, runs health checks against the built image, and on push to `main` pushes `ghcr.io/<owner>/document-pipeline:{latest,<sha>}` and attests the pushed digest's provenance (`gh attestation verify`).
 
 ## Bumping dependencies
 
