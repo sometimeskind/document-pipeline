@@ -46,7 +46,7 @@ A single long-running container serves the Prefect flows below and exposes a sma
 | `mail` | none unless `FETCH_CRON` | `process_mail` (queue PDFs into `mail/`, flag `$Processed`, trigger `scan`) → `push_metrics`, or `push_failure_metrics` when the run fails |
 | `scan` | `0 * * * *` (`SCAN_CRON`) | `process_scans` → `push_scan_metrics` |
 | `enrich` | none — trigger-driven | `enrich_document` → `push_enrich_metrics` |
-| `enrich-sweep` | `0 * * * *` (`ENRICH_SWEEP_CRON`) | `find_unenriched` → `enrich_document` per document |
+| `enrich-sweep` | none unless `ENRICH_SWEEP_CRON` | `find_unenriched` → `enrich_document` per document |
 | `correspondent-backfill` | none unless `CORRESPONDENT_BACKFILL_CRON` | `find_without_correspondent` → `backfill_correspondent` per document |
 | `paperless-health` | `*/5 * * * *` (`PAPERLESS_HEALTH_CRON`) | `probe_paperless_health` → `count_documents_24h` → `push_paperless_health_metrics` |
 
