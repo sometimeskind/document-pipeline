@@ -499,12 +499,12 @@ docker run --rm document-pipeline:dev
 
 ## CI
 
-`.github/workflows/ci.yml` runs tests, builds the image, runs health checks against the built image, and on push to `main` pushes `ghcr.io/<owner>/document-pipeline:{latest,<sha>}` and attests the pushed digest's provenance (`gh attestation verify`).
+`.github/workflows/ci.yml` runs the unit tests in the `Dockerfile`'s `dev` target, builds the shipped image, runs health checks against the built image, and on push to `main` pushes `ghcr.io/<owner>/document-pipeline:{latest,<sha>}` and attests the pushed digest's provenance (`gh attestation verify`).
 
 ## Bumping dependencies
 
 Dependabot (`.github/dependabot.yml`) handles weekly bumps for:
 
 - Python deps in `requirements.txt` and `requirements-dev.txt`
-- The `FROM python:3.13-slim` base image
+- The Python base image in the `Dockerfile`'s `FROM` line, which is also the Python the CI unit tests run on
 - GitHub Actions versions, grouped into a single PR per weekly run
