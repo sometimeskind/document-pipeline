@@ -416,7 +416,7 @@ the second) rather than a walk over the task list.
 | `PAPERLESS_API_TOKEN` | yes | — | Paperless API token |
 | `API_BEARER_TOKEN` | yes | — | Bearer token guarding the trigger endpoints |
 | `IMAP_PASSWORD` | yes | — | Password for the IMAP login |
-| `IMAP_HOST` | no | `maddy.mail.svc.cluster.local` | IMAP server the `mail` flow reads. The default names a retired service, so set it |
+| `IMAP_HOST` | no | `stalwart.stalwart.svc.cluster.local` | IMAP server the `mail` flow reads |
 | `IMAP_PORT` | no | `993` | IMAP port; the connection is always implicit TLS |
 | `IMAP_USER` | no | the address in `document_pipeline/imap_client.py` | IMAP login; its `INBOX` is the one read |
 | `FETCH_CRON` | no | unset → `mail` has no schedule | Cron schedule for the `mail` deployment |
