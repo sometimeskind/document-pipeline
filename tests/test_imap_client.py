@@ -87,3 +87,15 @@ def test_open_inbox_connects_logs_out(monkeypatch):
     mock_conn.login.assert_called_once_with("user@example.com", "secret")
     mock_conn.select.assert_called_once_with("INBOX")
     mock_conn.logout.assert_called_once()
+
+
+def test_open_inbox_defaults_to_stalwart(monkeypatch):
+    monkeypatch.delenv("IMAP_HOST", raising=False)
+    monkeypatch.delenv("IMAP_PORT", raising=False)
+    monkeypatch.setenv("IMAP_PASSWORD", "secret")
+
+    with patch("document_pipeline.imap_client.imaplib.IMAP4_SSL") as imap4_ssl:
+        with imap_client.open_inbox():
+            pass
+
+    imap4_ssl.assert_called_once_with("stalwart.stalwart.svc.cluster.local", 993)
