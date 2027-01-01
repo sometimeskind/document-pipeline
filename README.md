@@ -3,16 +3,19 @@
 Dockerized document pipeline: PDF attachments from IMAP mail and scanned documents from WebDAV, into Paperless.
 
 ```
-Proton ↔ Bridge ↔ mbsync ↔ /maildir ↔ Dovecot ↔ Thunderbird (or any IMAP client)
-                              ↓
-                           notmuch
-                              ↓
-                extract PDFs → WebDAV scan queue (mail/)
-                              ↓
-                   scan flow → Paperless (polled to a terminal state)
-                              ↓
-                         push metrics → Pushgateway
+IMAP inbox (messages without $Processed)
+        ↓
+mail flow: extract PDFs → WebDAV scan queue (mail/), flag $Processed
+        ↓
+scan flow → Paperless (polled to a terminal state)
+
+mail flow, scan flow → push metrics → Pushgateway
 ```
+
+The mail flow logs in to the mail server over IMAPS, searches `INBOX` for
+messages without the `$Processed` keyword and fetches them with `BODY.PEEK[]`,
+so reading a message never marks it seen. The keyword on the server is the only
+record of what was handled: the image keeps no local copy of the mail.
 
 The mail flow never talks to Paperless itself. Each PDF attachment is PUT into
 the `mail/` directory of the same WebDAV share the scanner writes to, named
@@ -36,11 +39,11 @@ which is what clears the failure gauge once a run recovers. Counting failed
 runs is left to the homelab's Prefect exporter (`PrefectDeploymentFailing`,
 homelab#1838), which sees every deployment's flow-run state directly.
 
-`mbsync` is **bidirectional**. New mail flows down from Proton; local changes (deletes, moves, flag/Seen changes made by a mail client through Dovecot) flow back up. A single long-running container runs a Prefect flow on event-driven triggers from the cluster (with a cron-backstop) and exposes a small HTTP API for health probes and on-demand triggers — see [Trigger architecture](#trigger-architecture).
+A single long-running container serves the Prefect flows below and exposes a small HTTP API for health probes and triggers. The `mail` flow runs when the cluster reports new mail, with a cron backstop — see [Trigger architecture](#trigger-architecture).
 
 | Flow | Backstop schedule | Tasks |
 |---|---|---|
-| `mail` | `*/5 * * * *` (`FETCH_CRON`) | `process_mail` (queue PDFs into `mail/`, flag `$Processed`, trigger `scan`) → `push_metrics`, or `push_failure_metrics` when the run fails |
+| `mail` | none unless `FETCH_CRON` | `process_mail` (queue PDFs into `mail/`, flag `$Processed`, trigger `scan`) → `push_metrics`, or `push_failure_metrics` when the run fails |
 | `scan` | `0 * * * *` (`SCAN_CRON`) | `process_scans` → `push_scan_metrics` |
 | `enrich` | none — trigger-driven | `enrich_document` → `push_enrich_metrics` |
 | `enrich-sweep` | `0 * * * *` (`ENRICH_SWEEP_CRON`) | `find_unenriched` → `enrich_document` per document |
@@ -57,69 +60,29 @@ homelab#1838), which sees every deployment's flow-run state directly.
 | `POST` | `/trigger-scan` | bearer | Submit a `scan` flow run, 202 if one is already in flight |
 | `POST` | `/trigger-enrich` | bearer | Submit an `enrich` flow run for `{"document_id": N}`. No coalescing — 400 on a bad id |
 
-`/sync/trigger` and the cron schedule both submit runs of the same Prefect deployment. Overlapping runs are coalesced by a Prefect named concurrency limit (`mail-pipeline`, `occupy=1`, `timeout_seconds=0`) — a second run that finds the slot taken exits immediately rather than queuing.
+`/trigger-flow`, `/sync/trigger` and the cron schedule all submit runs of the same Prefect deployment. `/trigger-flow` submits nothing when a `mail` run is already pending or running; `/sync/trigger` always submits one. Runs that still overlap are held apart by a Prefect named concurrency limit (`mail-pipeline`, `occupy=1`, `timeout_seconds=10`) — a second run that can't get the slot within 10 seconds ends as skipped rather than queuing.
 
 ## Trigger architecture
 
-The `mail` flow is intended to run on **event-driven triggers** from two cluster-side sidecars. The cron schedule is a backstop, not the primary mechanism.
+The `mail` flow is meant to run on an **event-driven trigger** from the cluster. The cron schedule is a backstop, not the primary mechanism.
 
-| Trigger | Direction | How | Latency |
-|---|---|---|---|
-| `goimapnotify` sidecar | Inbound (Proton → `/maildir`) | Watches Bridge over IMAP IDLE; on new mail, calls `POST /sync/trigger` | Near real-time |
-| `inotifywait` sidecar | Outbound (`/maildir` → Proton) | Watches `/maildir` for local writes (Dovecot, mail clients); on change, calls `POST /sync/trigger` | Near real-time |
-| Cron (`FETCH_CRON`) | Both | Submits a flow run regardless of activity | Up to `FETCH_CRON` minutes |
+| Trigger | How | Latency |
+|---|---|---|
+| New mail | The cluster's `stalwart-sync` deployment calls `POST /trigger-flow` after a sync that pulled new messages into the mail server | Near real-time |
+| Cron (`FETCH_CRON`) | Submits a flow run regardless of activity | Up to one `FETCH_CRON` interval |
 
-The sidecars themselves live in the cluster (`sometimeskind/homelab`), not this image. The integration contract is just the HTTP API:
+`stalwart-sync` lives in the cluster (`sometimeskind/homelab`, `kubernetes/stalwart/stalwart-sync.yaml`), not in this image. The integration contract is just the HTTP API:
 
 ```sh
-curl -X POST http://localhost:8080/sync/trigger \
+curl -X POST http://localhost:8080/trigger-flow \
      -H "Authorization: Bearer $API_BEARER_TOKEN"
 ```
 
-Overlapping triggers are coalesced by a Prefect named concurrency limit (`mail-pipeline`, `occupy=1`, `timeout_seconds=0`); a second run that finds the slot taken exits immediately and the next trigger or cron tick picks up any missed work. Fire `/sync/trigger` as often as you like.
+Fire it as often as you like: it answers 200 when it submitted a run and 202 when one is already pending or running. Behind it, the `mail-pipeline` concurrency limit (`occupy=1`, `timeout_seconds=10`) keeps two runs from overlapping. A message that arrives too late for the run in flight is picked up by the next trigger or cron tick.
 
-`FETCH_CRON` defaults to `*/5 * * * *` so that a sidecar restart, crash, or network blip is caught within 5 minutes. With both sidecars reliable, raising this (e.g. `0 * * * *`) is safe.
+`FETCH_CRON` has no default: unset, the `mail` deployment has no schedule and runs only when triggered. Set it, because the backstop is also what retries a message whose PUT failed when no new mail follows, and what covers a trigger that never arrived. The homelab runs it hourly.
 
 No shared volumes, lock files, or other in-pod coordination are required.
-
-## Bidirectional architecture (Dovecot + IMAP client)
-
-`/maildir` is meant to be shared with a Dovecot sidecar so a mail client (e.g. Thunderbird) can read and write the same store. The expected layout:
-
-```
-Proton ↔ Bridge ↔ [this container: mbsync + notmuch + extract]
-                          ↕
-                       /maildir   (shared PVC)
-                          ↕
-                  [sidecar: Dovecot IMAP]
-                          ↕
-                    Thunderbird / mutt / …
-```
-
-### Concurrency
-
-`mbsync` and Dovecot both write `/maildir`. Each handles its own atomic-rename and Maildir-level locking; they are designed to coexist. No flock or coordination from this codebase is required.
-
-### Flag synchronisation
-
-For Thunderbird's read/unread/flagged state to round-trip back to Proton, the cluster's `notmuch-config` should set `maildir.synchronize_flags = true`. The chain becomes:
-
-```
-Thunderbird marks read
-  → Dovecot writes the `S` flag into the Maildir filename
-  → next `notmuch new` reflects the flag in notmuch's DB
-  → next `mbsync` syncs the flag to Bridge → Proton
-```
-
-Inbound flag changes (e.g. read on the Proton web UI) flow the same way in reverse.
-
-### `+paperless` does not propagate to Proton
-
-The `+paperless` tag is written only to notmuch's database — it is a local marker so already-processed messages are not re-submitted. It is **not** visible in Thunderbird or as a Proton label. Surfacing it requires a custom Maildir keyword mapped to a synchronisable flag in both `notmuch-config` and `mbsyncrc`; that mapping lives in the cluster, not in this image.
-
-### Outbound trigger
-
-Local changes (Thunderbird → Dovecot → `/maildir`) propagate to Proton when the cluster's `inotifywait` sidecar sees the write and calls `POST /sync/trigger`. See [Trigger architecture](#trigger-architecture).
 
 ## Scan ingestion (`scan` flow)
 
@@ -452,10 +415,12 @@ the second) rather than a walk over the task list.
 | `PAPERLESS_URL` | yes | — | Paperless base URL |
 | `PAPERLESS_API_TOKEN` | yes | — | Paperless API token |
 | `API_BEARER_TOKEN` | yes | — | Bearer token guarding the trigger endpoints |
-| `FETCH_CRON` | no | `*/5 * * * *` | Cron schedule for the `mail` deployment |
+| `IMAP_PASSWORD` | yes | — | Password for the IMAP login |
+| `IMAP_HOST` | no | `maddy.mail.svc.cluster.local` | IMAP server the `mail` flow reads. The default names a retired service, so set it |
+| `IMAP_PORT` | no | `993` | IMAP port; the connection is always implicit TLS |
+| `IMAP_USER` | no | the address in `document_pipeline/imap_client.py` | IMAP login; its `INBOX` is the one read |
+| `FETCH_CRON` | no | unset → `mail` has no schedule | Cron schedule for the `mail` deployment |
 | `PUSHGATEWAY_URL` | no | unset → metrics skipped | Pushgateway URL |
-| `NOTMUCH_CONFIG` | no | `/config/notmuch-config` | Path to notmuch config |
-| `MBSYNC_CONFIG` | no | `/config/mbsyncrc` | Path to mbsync config |
 | `WEBDAV_URL` | yes | — | WebDAV base URL holding the scan queue (both flows use it) |
 | `WEBDAV_USERNAME` | yes | — | WebDAV Basic-auth user |
 | `WEBDAV_PASSWORD` | yes | — | WebDAV Basic-auth password |
@@ -477,11 +442,7 @@ the second) rather than a walk over the task list.
 
 | Path | Purpose |
 |---|---|
-| `/maildir/` | Maildir — mbsync writes here, notmuch indexes here |
 | `/state/` | Prefect client state (`PREFECT_HOME`) and the enrichment results JSONL |
-| `/config/mbsyncrc` | mbsync config |
-| `/config/notmuch-config` | notmuch config |
-| `/secrets/bridge-imap-password/password` | Bridge IMAP password (referenced from `mbsyncrc`) |
 
 ## Local development
 
@@ -490,7 +451,7 @@ pip install -r requirements.txt -r requirements-dev.txt -e .
 pytest tests/
 ```
 
-Build and run the dev image to exercise tests against the installed `mbsync` and `notmuch`:
+Build and run the dev image to run the tests on the Python the shipped image has, as CI does:
 
 ```bash
 docker build --target dev -t document-pipeline:dev .
