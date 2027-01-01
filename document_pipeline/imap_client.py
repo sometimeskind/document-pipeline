@@ -14,7 +14,7 @@ _PROCESSED_KEYWORD = "$Processed"
 
 @contextmanager
 def open_inbox() -> Iterator[imaplib.IMAP4_SSL]:
-    host = os.environ.get("IMAP_HOST", "maddy.mail.svc.cluster.local")
+    host = os.environ.get("IMAP_HOST", "stalwart.stalwart.svc.cluster.local")
     port = int(os.environ.get("IMAP_PORT", "993"))
     user = os.environ.get("IMAP_USER", "tom@prins.id")
     password = os.environ["IMAP_PASSWORD"]
